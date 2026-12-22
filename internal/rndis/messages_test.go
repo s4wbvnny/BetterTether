@@ -11,7 +11,7 @@ func TestEncapsulatePacketLaysOutHeader(t *testing.T) {
 
 	pkt := EncapsulatePacket(payload)
 
-	if want := 48 + len(payload); len(pkt) != want {
+	if want := 44 + len(payload); len(pkt) != want {
 		t.Fatalf("len(pkt) = %d, want %d", len(pkt), want)
 	}
 	if got := binary.LittleEndian.Uint32(pkt[0:4]); got != MsgPacket {
@@ -20,15 +20,15 @@ func TestEncapsulatePacketLaysOutHeader(t *testing.T) {
 	if got := binary.LittleEndian.Uint32(pkt[4:8]); got != uint32(len(pkt)) {
 		t.Errorf("message length = %d, want %d", got, len(pkt))
 	}
-	// Data offset is relative to byte 8, so the payload must begin at 48.
-	if got := binary.LittleEndian.Uint32(pkt[8:12]); got != 40 {
-		t.Errorf("data offset = %d, want 40", got)
+	// Data offset is relative to byte 8, so the payload must begin at 44.
+	if got := binary.LittleEndian.Uint32(pkt[8:12]); got != 36 {
+		t.Errorf("data offset = %d, want 36", got)
 	}
 	if got := binary.LittleEndian.Uint32(pkt[12:16]); got != uint32(len(payload)) {
 		t.Errorf("data length = %d, want %d", got, len(payload))
 	}
-	if !bytes.Equal(pkt[48:], payload) {
-		t.Errorf("payload = %x, want %x", pkt[48:], payload)
+	if !bytes.Equal(pkt[44:], payload) {
+		t.Errorf("payload = %x, want %x", pkt[44:], payload)
 	}
 }
 
