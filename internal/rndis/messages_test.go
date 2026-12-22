@@ -167,16 +167,24 @@ func TestUnmarshalInitializeCmplt(t *testing.T) {
 	binary.LittleEndian.PutUint32(b[0:4], MsgInitCmplt)
 	binary.LittleEndian.PutUint32(b[8:12], 1)
 	binary.LittleEndian.PutUint32(b[12:16], StatusSuccess)
-	binary.LittleEndian.PutUint32(b[32:36], 16384) // MaxTransfer
-	binary.LittleEndian.PutUint32(b[36:40], 1)     // MaxPackets
-	binary.LittleEndian.PutUint32(b[44:48], 0)     // Ethernet packet format
+	binary.LittleEndian.PutUint32(b[32:36], 15)    // MaxPacketsPerTransfer
+	binary.LittleEndian.PutUint32(b[36:40], 23700) // MaxTransferSize
+	binary.LittleEndian.PutUint32(b[40:44], 4)     // PacketAlignmentFactor
+	binary.LittleEndian.PutUint32(b[44:48], 0)     // AFListOffset
+	binary.LittleEndian.PutUint32(b[48:52], 0)     // AFListSize
 
 	got, err := UnmarshalInitializeCmplt(b)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got.MaxTransfer != 16384 {
-		t.Errorf("MaxTransfer = %d, want 16384", got.MaxTransfer)
+	if got.MaxPacketsPerTransfer != 15 {
+		t.Errorf("MaxPacketsPerTransfer = %d, want 15", got.MaxPacketsPerTransfer)
+	}
+	if got.MaxTransferSize != 23700 {
+		t.Errorf("MaxTransferSize = %d, want 23700", got.MaxTransferSize)
+	}
+	if got.PacketAlignmentFactor != 4 {
+		t.Errorf("PacketAlignmentFactor = %d, want 4", got.PacketAlignmentFactor)
 	}
 	if got.Status != StatusSuccess {
 		t.Errorf("Status = 0x%08X, want 0x%08X", got.Status, StatusSuccess)

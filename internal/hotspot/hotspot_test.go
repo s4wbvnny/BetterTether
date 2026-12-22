@@ -211,6 +211,29 @@ func TestStartFailureRestoresPrefs(t *testing.T) {
 	}
 }
 
+func TestStartFailureLeavesPreExistingForwardingAlone(t *testing.T) {
+	m, runner, _ := newTestManager(t, func(name, stdin string, args []string) (string, error) {
+		if name == pgrepPath {
+			return "", errors.New("exit status 1")
+		}
+		if name == ifconfigPath && len(args) >= 1 && args[0] == "bridge100" {
+			return "", errors.New("not up")
+		}
+		if name == sysctlPath && len(args) >= 2 && args[0] == "-n" && args[1] == "net.inet.ip.forwarding" {
+			return "1\n", nil
+		}
+		return "", nil
+	})
+	if err := m.Start("utun6"); err == nil {
+		t.Fatal("expected Start to fail")
+	}
+	for _, c := range runner.calls {
+		if c.name == sysctlPath && len(c.args) >= 2 && c.args[1] == "net.inet.ip.forwarding=0" {
+			t.Fatal("failed start disabled an existing IP forwarding setting")
+		}
+	}
+}
+
 func TestParseIPv4Interface(t *testing.T) {
 	ip, network := parseIPv4Interface("bridge100: flags=8a63<UP>\n\tinet 192.168.2.1 netmask 0xffffff00 broadcast 192.168.2.255\n")
 	if ip == nil || !ip.Equal([]byte{192, 168, 2, 1}) {

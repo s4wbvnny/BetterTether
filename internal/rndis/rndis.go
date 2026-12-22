@@ -52,7 +52,9 @@ func (s *Session) Handshake() ([]byte, error) {
 
 	log.Debug().
 		Str("component", "rndis").
-		Uint32("max_transfer", initCmplt.MaxTransfer).
+		Uint32("max_transfer", initCmplt.MaxTransferSize).
+		Uint32("max_packets", initCmplt.MaxPacketsPerTransfer).
+		Uint32("alignment", initCmplt.PacketAlignmentFactor).
 		Msg("RNDIS initialized")
 
 	// 2. Query MAC Address

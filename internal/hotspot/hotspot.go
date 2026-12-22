@@ -42,6 +42,7 @@ type Status struct {
 type persistedState struct {
 	Status
 	ForwardingWasEnabled bool `json:"forwardingWasEnabled"`
+	ForwardingChanged    bool `json:"forwardingChanged"`
 	PFEnabled            bool `json:"pfEnabled"`
 	CreatedBridge        bool `json:"createdBridge"`
 }
@@ -225,6 +226,7 @@ func (m *Manager) Start(upstream string) error {
 	wasForwarding := m.forwardingEnabled()
 	state.Network = network
 	state.ForwardingWasEnabled = wasForwarding
+	state.ForwardingChanged = true
 	if err := m.setupFallbackNATLocked(upstream, network); err != nil {
 		_ = m.cleanupFailedStartLocked()
 		return err
@@ -296,7 +298,7 @@ func (m *Manager) stopLocked() error {
 		if state.PFEnabled {
 			_, _ = m.runCmd(pfctlPath, "-X")
 		}
-		if !state.ForwardingWasEnabled {
+		if state.ForwardingChanged && !state.ForwardingWasEnabled {
 			_, _ = m.runCmd(sysctlPath, "-w", "net.inet.ip.forwarding=0")
 		}
 		if state.CreatedBridge {
@@ -317,7 +319,10 @@ func (m *Manager) cleanupFailedStartLocked() error {
 	m.stopSharingProcess()
 	if m.state != nil && m.state.Mode == "bridge" {
 		m.removePF()
-		if !m.state.ForwardingWasEnabled {
+		if m.state.PFEnabled {
+			_, _ = m.runCmd(pfctlPath, "-X")
+		}
+		if m.state.ForwardingChanged && !m.state.ForwardingWasEnabled {
 			_, _ = m.runCmd(sysctlPath, "-w", "net.inet.ip.forwarding=0")
 		}
 		if m.state.CreatedBridge {

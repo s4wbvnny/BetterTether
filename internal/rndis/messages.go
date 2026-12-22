@@ -34,13 +34,17 @@ func (m *RemoteNdisInitializeMsg) Marshal() []byte {
 
 // RemoteNdisInitializeCmplt is sent by Device -> Host.
 type RemoteNdisInitializeCmplt struct {
-	RequestID    uint32
-	Status       uint32
-	MajorVersion uint32
-	MinorVersion uint32
-	MaxTransfer  uint32
-	MaxPackets   uint32
-	PacketFormat uint32 // RNDIS_PACKET_FORMAT_ETH
+	RequestID             uint32
+	Status                uint32
+	MajorVersion          uint32
+	MinorVersion          uint32
+	DeviceFlags           uint32
+	Medium                uint32
+	MaxPacketsPerTransfer uint32
+	MaxTransferSize       uint32
+	PacketAlignmentFactor uint32
+	AFListOffset          uint32
+	AFListSize            uint32
 }
 
 func UnmarshalInitializeCmplt(data []byte) (*RemoteNdisInitializeCmplt, error) {
@@ -54,13 +58,17 @@ func UnmarshalInitializeCmplt(data []byte) (*RemoteNdisInitializeCmplt, error) {
 	}
 
 	return &RemoteNdisInitializeCmplt{
-		RequestID:    binary.LittleEndian.Uint32(data[8:12]),
-		Status:       binary.LittleEndian.Uint32(data[12:16]),
-		MajorVersion: binary.LittleEndian.Uint32(data[16:20]),
-		MinorVersion: binary.LittleEndian.Uint32(data[20:24]),
-		MaxTransfer:  binary.LittleEndian.Uint32(data[32:36]),
-		MaxPackets:   binary.LittleEndian.Uint32(data[36:40]),
-		PacketFormat: binary.LittleEndian.Uint32(data[44:48]),
+		RequestID:             binary.LittleEndian.Uint32(data[8:12]),
+		Status:                binary.LittleEndian.Uint32(data[12:16]),
+		MajorVersion:          binary.LittleEndian.Uint32(data[16:20]),
+		MinorVersion:          binary.LittleEndian.Uint32(data[20:24]),
+		DeviceFlags:           binary.LittleEndian.Uint32(data[24:28]),
+		Medium:                binary.LittleEndian.Uint32(data[28:32]),
+		MaxPacketsPerTransfer: binary.LittleEndian.Uint32(data[32:36]),
+		MaxTransferSize:       binary.LittleEndian.Uint32(data[36:40]),
+		PacketAlignmentFactor: binary.LittleEndian.Uint32(data[40:44]),
+		AFListOffset:          binary.LittleEndian.Uint32(data[44:48]),
+		AFListSize:            binary.LittleEndian.Uint32(data[48:52]),
 	}, nil
 }
 
