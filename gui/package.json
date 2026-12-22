@@ -1,6 +1,6 @@
 {
   "name": "bettertether-ui",
-  "version": "0.9.3",
+  "version": "0.9.4",
   "description": "BetterTether GUI - USB tethering manager for macOS",
   "main": "./out/main/index.js",
   "scripts": {

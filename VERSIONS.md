@@ -1,4 +1,4 @@
-# BetterTether — Version 0.9.3
+# BetterTether — Version 0.9.4
 
 One entry per git push. Semantic versioning (MAJOR.MINOR.PATCH).
 - PATCH: bug fix, refactor, docs
@@ -7,6 +7,15 @@ One entry per git push. Semantic versioning (MAJOR.MINOR.PATCH).
 
 Pre-release: all versions are v0.x.x until `brew install bettertether` works end-to-end.
 v1.0.0 = MVP complete and working on M1/M2/M3.
+
+---
+
+## v0.9.4 — 2026-12-22
+- Milestone: Tablet compatibility, logging, and reliability pass
+- What's new: RNDIS data packets now use the standard 44-byte header with `DataOffset = 36`, fixing Samsung Galaxy Tab tethering where the previous 48-byte padded header was rejected. RNDIS `INITIALIZE_CMPLT` parsing now reads the correct spec offsets for transfer size, packet count, and alignment factor. DHCP now retries using the configured timeout/retry policy and reads server ID, router, DNS servers, and lease time from DHCP options instead of hardcoding Google DNS.
+- Logging: Removed emojis and noisy non-ASCII text from daemon logs, demoted periodic traffic stats to debug, rate-limited repeated USB errors, and made the daemon rotate `/var/log/bettertether.log` itself at 10 MB with 5 backups. Log rotation settings are configurable under `[logging]`, launchd no longer holds a second file descriptor to the rotated log, Clear Logs goes through the root daemon and removes backups, and the GUI follows the configured log path.
+- Reliability and security: Serialized USB writes to prevent interleaved RNDIS frames, added USB detach recovery so replugging works without restarting the daemon, scoped route/DNS cleanup to state BetterTether actually installed with rollback on partial setup, and restricted the local API to local hosts and origins. The GUI now preserves an existing `/etc/bettertether/bettertether.toml` instead of overwriting it on start.
+- Technical Narrative: This release is mostly about failure modes that were either invisible or hard to diagnose: header padding that only some Android RNDIS implementations rejected, DHCP options that were ignored, log rotation configuration that existed but was never installed, and teardown that assumed it owned all global network state. Each change is covered by unit tests or command-level tests where the macOS interaction can be simulated.
 
 ---
 
