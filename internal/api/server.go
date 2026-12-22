@@ -29,7 +29,7 @@ type DaemonStatus struct {
 	Relay   *RelayStats   `json:"relay,omitempty"`
 	Uptime  string        `json:"uptime,omitempty"`
 	Hotspot HotspotStatus `json:"hotspot"`
-	LogPath string        `json:"logPath,omitempty"`
+	LogPath string        `json:"logPath"`
 }
 
 type HotspotStatus struct {
