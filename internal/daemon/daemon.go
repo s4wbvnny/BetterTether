@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,7 +17,6 @@ import (
 
 	"github.com/s4wbvnny/BetterTether/config"
 	"github.com/s4wbvnny/BetterTether/internal/api"
-	"github.com/s4wbvnny/BetterTether/internal/hotspot"
 	"github.com/s4wbvnny/BetterTether/internal/logging"
 	"github.com/s4wbvnny/BetterTether/internal/rndis"
 	"github.com/s4wbvnny/BetterTether/internal/tun"
@@ -33,12 +31,9 @@ type Daemon struct {
 
 	mu          sync.Mutex
 	activeRelay *Relay
-	activeTUN   string
 
-	hotspotOpMu sync.Mutex
-	hotspot     *hotspot.Manager
-	logWriter   *logging.RotatingWriter
-	plistPath   string
+	logWriter *logging.RotatingWriter
+	plistPath string
 }
 
 // New creates a new Daemon with the loaded configuration.
@@ -46,7 +41,6 @@ func New(cfg *config.Config) *Daemon {
 	return &Daemon{
 		cfg:       cfg,
 		startTime: time.Now(),
-		hotspot:   hotspot.New(hotspot.Options{}),
 		plistPath: "/Library/LaunchDaemons/com.s4wbvnny.bettertether.plist",
 	}
 }
@@ -56,15 +50,6 @@ func (d *Daemon) Run() error {
 	closeLog := d.setupLogging()
 	defer closeLog()
 	log.Info().Msg("Starting BetterTether...")
-
-	if err := d.hotspot.CleanupStale(); err != nil {
-		log.Warn().Err(err).Msg("Failed to clean up stale hotspot configuration")
-	}
-	defer func() {
-		if err := d.StopHotspot(); err != nil {
-			log.Warn().Err(err).Msg("Failed to stop hotspot on shutdown")
-		}
-	}()
 
 	// Start the local HTTP API server for the GUI
 	if d.cfg.API.Enabled {
@@ -110,14 +95,6 @@ func (d *Daemon) Run() error {
 			iface.Close()
 		}()
 		defer iface.Close()
-		defer func() {
-			d.hotspotOpMu.Lock()
-			defer d.hotspotOpMu.Unlock()
-			if err := d.hotspot.Stop(); err != nil {
-				log.Warn().Err(err).Msg("Failed to stop hotspot after session ended")
-			}
-			d.clearActiveTUN()
-		}()
 
 		relay, err := NewRelay(watcher.Context(), dev, iface, phoneMAC)
 		if err != nil {
@@ -144,9 +121,6 @@ func (d *Daemon) Run() error {
 			if err := iface.Configure(client, gateway, mtuStr); err != nil {
 				log.Warn().Str("component", "daemon").Err(err).Msg("Failed to auto-configure interface IP")
 			} else {
-				d.hotspotOpMu.Lock()
-				d.setActiveTUN(iface.Name())
-				d.hotspotOpMu.Unlock()
 				log.Info().Str("component", "daemon").Str("mtu", mtuStr).Msg("Network auto-configured, ping should now work")
 
 				// Inject default route if configured
@@ -227,43 +201,6 @@ func (d *Daemon) clearActiveRelay() {
 	d.mu.Unlock()
 }
 
-func (d *Daemon) setActiveTUN(name string) {
-	d.mu.Lock()
-	d.activeTUN = name
-	d.mu.Unlock()
-}
-
-func (d *Daemon) clearActiveTUN() {
-	d.mu.Lock()
-	d.activeTUN = ""
-	d.mu.Unlock()
-}
-
-func (d *Daemon) getActiveTUN() string {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.activeTUN
-}
-
-// StartHotspot shares the active tunnel with other devices over Wi-Fi.
-func (d *Daemon) StartHotspot() error {
-	d.hotspotOpMu.Lock()
-	defer d.hotspotOpMu.Unlock()
-
-	upstream := d.getActiveTUN()
-	if upstream == "" {
-		return errors.New("hotspot: connect a phone first")
-	}
-	return d.hotspot.Start(upstream)
-}
-
-// StopHotspot stops sharing and restores the previous Internet Sharing prefs.
-func (d *Daemon) StopHotspot() error {
-	d.hotspotOpMu.Lock()
-	defer d.hotspotOpMu.Unlock()
-	return d.hotspot.Stop()
-}
-
 // ClearLogs truncates the active log and removes rotated backups.
 func (d *Daemon) ClearLogs() error {
 	if d.logWriter != nil {
@@ -276,18 +213,6 @@ func (d *Daemon) ClearLogs() error {
 		return err
 	}
 	return nil
-}
-
-// HotspotStatus implements api.StatusProvider.
-func (d *Daemon) HotspotStatus() api.HotspotStatus {
-	st := d.hotspot.Status()
-	return api.HotspotStatus{
-		Enabled:     st.Enabled,
-		Mode:        st.Mode,
-		Upstream:    st.Upstream,
-		ShareDevice: st.ShareDevice,
-		Network:     st.Network,
-	}
 }
 
 func (d *Daemon) getRelayStats() *api.RelayStats {
@@ -331,7 +256,6 @@ func (d *Daemon) Status() api.DaemonStatus {
 		Active:  relay != nil,
 		Relay:   relay,
 		Uptime:  time.Since(d.startTime).Round(time.Second).String(),
-		Hotspot: d.HotspotStatus(),
 		LogPath: d.cfg.Logging.File,
 	}
 }

@@ -2,7 +2,6 @@ export const IPC = {
   GET_STATUS: 'bt:get-status',
   START_DAEMON: 'bt:start-daemon',
   STOP_DAEMON: 'bt:stop-daemon',
-  SET_HOTSPOT: 'bt:set-hotspot',
   POLL_STATUS: 'bt:poll-status',
   GET_LOGS: 'bt:get-logs',
   CLEAR_LOGS: 'bt:clear-logs',

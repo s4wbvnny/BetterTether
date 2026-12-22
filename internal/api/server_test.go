@@ -7,18 +7,13 @@ import (
 )
 
 type fakeProvider struct {
-	starts          int
-	stops           int
-	hotspotStarts   int
-	hotspotStops    int
-	hotspotStatus   HotspotStatus
-	hotspotStartErr error
-	hotspotStopErr  error
-	logsCleared     int
+	starts      int
+	stops       int
+	logsCleared int
 }
 
 func (f *fakeProvider) Status() DaemonStatus {
-	return DaemonStatus{Running: true, Hotspot: f.hotspotStatus}
+	return DaemonStatus{Running: true}
 }
 
 func (f *fakeProvider) StartDaemon() error {
@@ -29,28 +24,6 @@ func (f *fakeProvider) StartDaemon() error {
 func (f *fakeProvider) StopDaemon() error {
 	f.stops++
 	return nil
-}
-
-func (f *fakeProvider) StartHotspot() error {
-	f.hotspotStarts++
-	if f.hotspotStartErr != nil {
-		return f.hotspotStartErr
-	}
-	f.hotspotStatus = HotspotStatus{Enabled: true, Mode: "direct", Upstream: "utun6", ShareDevice: "en0"}
-	return nil
-}
-
-func (f *fakeProvider) StopHotspot() error {
-	f.hotspotStops++
-	if f.hotspotStopErr != nil {
-		return f.hotspotStopErr
-	}
-	f.hotspotStatus = HotspotStatus{}
-	return nil
-}
-
-func (f *fakeProvider) HotspotStatus() HotspotStatus {
-	return f.hotspotStatus
 }
 
 func (f *fakeProvider) ClearLogs() error {
@@ -125,31 +98,6 @@ func TestForeignHostHeaderIsBlocked(t *testing.T) {
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("status = %d, want 403", rec.Code)
-	}
-}
-
-func TestHotspotStartStop(t *testing.T) {
-	p := &fakeProvider{}
-	h := newTestHandler(p)
-
-	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9400/api/hotspot/start", nil)
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("start status = %d, want 200", rec.Code)
-	}
-	if p.hotspotStarts != 1 {
-		t.Fatalf("hotspotStarts = %d, want 1", p.hotspotStarts)
-	}
-
-	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9400/api/hotspot/stop", nil)
-	rec = httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("stop status = %d, want 200", rec.Code)
-	}
-	if p.hotspotStops != 1 {
-		t.Fatalf("hotspotStops = %d, want 1", p.hotspotStops)
 	}
 }
 

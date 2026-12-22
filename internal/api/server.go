@@ -24,29 +24,17 @@ type RelayStats struct {
 }
 
 type DaemonStatus struct {
-	Running bool          `json:"running"`
-	Active  bool          `json:"active"`
-	Relay   *RelayStats   `json:"relay,omitempty"`
-	Uptime  string        `json:"uptime,omitempty"`
-	Hotspot HotspotStatus `json:"hotspot"`
-	LogPath string        `json:"logPath"`
-}
-
-type HotspotStatus struct {
-	Enabled     bool   `json:"enabled"`
-	Mode        string `json:"mode,omitempty"`
-	Upstream    string `json:"upstream,omitempty"`
-	ShareDevice string `json:"shareDevice,omitempty"`
-	Network     string `json:"network,omitempty"`
+	Running bool        `json:"running"`
+	Active  bool        `json:"active"`
+	Relay   *RelayStats `json:"relay,omitempty"`
+	Uptime  string      `json:"uptime,omitempty"`
+	LogPath string      `json:"logPath"`
 }
 
 type StatusProvider interface {
 	Status() DaemonStatus
 	StartDaemon() error
 	StopDaemon() error
-	StartHotspot() error
-	StopHotspot() error
-	HotspotStatus() HotspotStatus
 	ClearLogs() error
 }
 
@@ -68,8 +56,6 @@ func New(host string, port int, provider StatusProvider) *Server {
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/daemon/start", s.handleStart)
 	mux.HandleFunc("/api/daemon/stop", s.handleStop)
-	mux.HandleFunc("/api/hotspot/start", s.handleHotspotStart)
-	mux.HandleFunc("/api/hotspot/stop", s.handleHotspotStop)
 	mux.HandleFunc("/api/logs/clear", s.handleClearLogs)
 	s.server = &http.Server{
 		Handler:           corsMiddleware(host, mux),
@@ -192,30 +178,6 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
-}
-
-func (s *Server) handleHotspotStart(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if err := s.status.StartHotspot(); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, s.status.HotspotStatus())
-}
-
-func (s *Server) handleHotspotStop(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	if err := s.status.StopHotspot(); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
-		return
-	}
-	writeJSON(w, http.StatusOK, s.status.HotspotStatus())
 }
 
 func (s *Server) handleClearLogs(w http.ResponseWriter, r *http.Request) {

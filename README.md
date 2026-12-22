@@ -126,7 +126,6 @@ DMGs will be in `gui/dist/`. Use the `--arm64` flag for Apple Silicon only, or `
 2. **Connect** your Android phone to your Mac via USB-C.
 3. **Enable USB Tethering** on your phone (Settings > Tethering > USB Tethering).
 4. Click the **power button** in the app to start the daemon.
-5. Optional: turn on **Wi-Fi Hotspot** in the app to share the tethered connection with other devices. BetterTether uses macOS Internet Sharing and restores your previous sharing preferences when the hotspot is turned off or the phone disconnects.
 
 The app shows real-time traffic stats (uploaded/downloaded), connection status, and a live log viewer. Use the Settings panel to clear logs or fully uninstall the daemon. Quitting via Cmd+Q or the tray menu stops the daemon cleanly but keeps it installed for next time.
 
