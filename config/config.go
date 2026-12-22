@@ -56,8 +56,11 @@ type RouteConfig struct {
 }
 
 type LoggingConfig struct {
-	Level  string `toml:"level"`
-	Format string `toml:"format"`
+	Level      string `toml:"level"`
+	Format     string `toml:"format"`
+	File       string `toml:"file"`
+	MaxSizeMB  int    `toml:"max_size_mb"`
+	MaxBackups int    `toml:"max_backups"`
 }
 
 // Default paths for BetterTether config files on macOS.
@@ -99,8 +102,11 @@ func DefaultConfig() *Config {
 			RouteMetric:     100,
 		},
 		Logging: LoggingConfig{
-			Level:  "info",
-			Format: "text",
+			Level:      "info",
+			Format:     "text",
+			File:       "/var/log/bettertether.log",
+			MaxSizeMB:  10,
+			MaxBackups: 5,
 		},
 	}
 }

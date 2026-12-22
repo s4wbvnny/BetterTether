@@ -102,4 +102,13 @@ func TestDefaultConfigIsUsable(t *testing.T) {
 	if cfg.TUN.MTU <= 0 {
 		t.Errorf("default MTU = %d, want a positive value", cfg.TUN.MTU)
 	}
+	if cfg.Logging.File == "" {
+		t.Error("default logging file should be set")
+	}
+	if cfg.Logging.MaxSizeMB <= 0 {
+		t.Errorf("default logging max size = %d, want a positive value", cfg.Logging.MaxSizeMB)
+	}
+	if cfg.Logging.MaxBackups <= 0 {
+		t.Errorf("default logging max backups = %d, want a positive value", cfg.Logging.MaxBackups)
+	}
 }

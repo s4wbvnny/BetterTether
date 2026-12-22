@@ -73,6 +73,11 @@ level = "info"
 # Log format: text (human-readable) | json (machine-readable)
 format = "text"
 
-# The log destination is set by the LaunchDaemon plist (StandardOutPath), which
-# writes /var/log/bettertether.log. Set logging to "text" to keep that file
-# readable; "json" is meant for machine consumption.
+# Log file path. Set to "" to log to stderr instead.
+file = "/var/log/bettertether.log"
+
+# Rotate the log when it reaches this size in MB. Set to 0 to disable rotation.
+max_size_mb = 10
+
+# Number of rotated backups to keep (bettertether.log.1 ... .N).
+max_backups = 5

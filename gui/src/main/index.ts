@@ -389,7 +389,6 @@ async function fetchStatus(): Promise<DaemonStatus> {
     if (!res.ok) return { running: true, active: false, relay: null, uptime: '' }
 
     const data = await res.json()
-    console.log('[fetchStatus] raw response:', JSON.stringify(data))
 
     const now = Date.now()
     const elapsed = (now - prevTimestamp) / 1000
@@ -469,7 +468,6 @@ async function fetchStatus(): Promise<DaemonStatus> {
       }
     }
 
-    console.log('[fetchStatus] parsed:', JSON.stringify(out))
     return out
   } catch (e) {
     console.error('[fetchStatus] error:', e)
@@ -592,6 +590,7 @@ function startPolling() {
   }, POLL_INTERVAL)
 
   logPollTimer = setInterval(async () => {
+    if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.isVisible()) return
     const logs = await fetchLogs()
     if (mainWindow && !mainWindow.isDestroyed()) {
       mainWindow.webContents.send(IPC.POLL_LOGS, logs)

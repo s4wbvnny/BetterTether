@@ -22,6 +22,12 @@ type Watcher struct {
 	// cleared by both Stop and the per-device attach goroutine.
 	mu                 sync.Mutex
 	activeDeviceHandle *gousb.Device // Track single device handle for MVP
+
+	// Error log throttling so persistent USB failures cannot fill the log.
+	scanErrors     int
+	lastScanErrLog time.Time
+	initErrors     int
+	lastInitErrLog time.Time
 }
 
 // NewWatcher creates a new Watcher bound to a polling interval.
@@ -131,15 +137,21 @@ func (w *Watcher) pollLoop() {
 			})
 
 			if err != nil {
-				log.Error().
-					Str("component", "usb").
-					Err(err).
-					Msg("Error scanning devices")
+				w.scanErrors++
+				if w.scanErrors == 1 || time.Since(w.lastScanErrLog) >= time.Minute {
+					log.Error().
+						Str("component", "usb").
+						Err(err).
+						Int("failures", w.scanErrors).
+						Msg("Error scanning devices")
+					w.lastScanErrLog = time.Now()
+				}
 				for _, d := range devs {
 					d.Close()
 				}
 				continue
 			}
+			w.scanErrors = 0
 
 			if len(devs) > 0 {
 				log.Debug().
@@ -154,13 +166,19 @@ func (w *Watcher) pollLoop() {
 
 				deviceWrapper, err := NewDevice(candidate)
 				if err != nil {
-					log.Warn().
-						Str("component", "usb").
-						Err(err).
-						Msg("Failed to initialize Android RNDIS device wrapper")
+					w.initErrors++
+					if w.initErrors == 1 || time.Since(w.lastInitErrLog) >= time.Minute {
+						log.Warn().
+							Str("component", "usb").
+							Err(err).
+							Int("failures", w.initErrors).
+							Msg("Failed to initialize Android RNDIS device wrapper")
+						w.lastInitErrLog = time.Now()
+					}
 					candidate.Close()
 					continue
 				}
+				w.initErrors = 0
 
 				w.setActiveDevice(candidate)
 				if w.onAttachFn != nil {

@@ -156,10 +156,10 @@ func (r *Relay) Start() error {
 						// retrying forever without a trace.
 						if noDeviceErrors == 200 {
 							log.Warn().Str("component", "relay").
-								Msg("USB device no longer present — restart the daemon to reconnect")
+								Msg("USB device no longer present, restart the daemon to reconnect")
 						}
 					}
-					if usbErrors <= 5 || usbErrors%100 == 0 {
+					if usbErrors <= 3 || usbErrors%1200 == 0 {
 						log.Warn().Str("component", "relay").Err(err).Int("count", usbErrors).Msg("USB IN read error (retrying)")
 					}
 					time.Sleep(50 * time.Millisecond)
@@ -243,15 +243,15 @@ func (r *Relay) Start() error {
 			case <-ticker.C:
 				_, _ = r.usbOut.Write(dummyPkt)
 
-				// Log traffic stats every 5s
+				// Log traffic stats at debug level; the API reports live stats to the GUI.
 				r.mu.Lock()
 				s, rv := r.sentBytes, r.recvBytes
 				r.mu.Unlock()
 				if s > 0 || rv > 0 {
-					log.Info().Str("component", "relay").
+					log.Debug().Str("component", "relay").
 						Str("sent", fmt.Sprintf("%.2f KB", float64(s)/1024)).
 						Str("received", fmt.Sprintf("%.2f KB", float64(rv)/1024)).
-						Msg("🚀 Traffic Monitor")
+						Msg("Traffic Monitor")
 				}
 			}
 		}
@@ -288,7 +288,7 @@ func (r *Relay) autoDetectMAC(srcMAC []byte) {
 			log.Warn().Str("component", "relay").
 				Str("old_mac", hex.EncodeToString(r.phoneMAC)).
 				Str("real_mac", hex.EncodeToString(srcMAC)).
-				Msg("Phone MAC mismatch detected — updating to real MAC")
+				Msg("Phone MAC mismatch detected, updating to real MAC")
 			copy(r.phoneMAC, srcMAC)
 			return
 		}
@@ -335,7 +335,7 @@ func (r *Relay) tryExtractDHCP(rawIP []byte) {
 		log.Info().Str("component", "relay").
 			Str("your_ip", yiaddr.String()).
 			Str("server_ip", serverIP.String()).
-			Msg("DHCPOFFER received → sending DHCP Request")
+			Msg("DHCPOFFER received, sending DHCP Request")
 		reqPkt := r.buildDHCPRequest(yiaddr, serverIP)
 		_, _ = r.usbOut.Write(rndis.EncapsulatePacket(reqPkt))
 
@@ -343,7 +343,7 @@ func (r *Relay) tryExtractDHCP(rawIP []byte) {
 		log.Info().Str("component", "relay").
 			Str("your_ip", yiaddr.String()).
 			Str("server_ip", serverIP.String()).
-			Msg("DHCPACK received — lease confirmed")
+			Msg("DHCPACK received, lease confirmed")
 
 		r.mu.Lock()
 		r.clientIP = make(net.IP, 4)
@@ -358,7 +358,7 @@ func (r *Relay) tryExtractDHCP(rawIP []byte) {
 		r.sendGratuitousARP(yiaddr)
 
 	case 6: // DHCPNAK
-		log.Warn().Str("component", "relay").Msg("DHCPNAK received — server rejected our request")
+		log.Warn().Str("component", "relay").Msg("DHCPNAK received, server rejected our request")
 	}
 }
 
@@ -413,7 +413,7 @@ func (r *Relay) handleARP(ethPkt []byte) {
 	log.Debug().Str("component", "relay").
 		Str("who_has", targetIP.String()).
 		Str("tell", senderIP.String()).
-		Msg("ARP Request from phone — sending reply")
+		Msg("ARP request from phone, sending reply")
 
 	reply := make([]byte, 42)
 	copy(reply[0:6], ethPkt[6:12])

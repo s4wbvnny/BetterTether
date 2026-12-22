@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/s4wbvnny/BetterTether/config"
 	"github.com/s4wbvnny/BetterTether/internal/api"
+	"github.com/s4wbvnny/BetterTether/internal/logging"
 	"github.com/s4wbvnny/BetterTether/internal/rndis"
 	"github.com/s4wbvnny/BetterTether/internal/tun"
 	"github.com/s4wbvnny/BetterTether/internal/usb"
@@ -44,7 +46,8 @@ func New(cfg *config.Config) *Daemon {
 
 // Run starts the daemon loop, USB watcher, and blocks until an interrupt signal is received.
 func (d *Daemon) Run() error {
-	d.setupLogging()
+	closeLog := d.setupLogging()
+	defer closeLog()
 	log.Info().Msg("Starting BetterTether...")
 
 	// Start the local HTTP API server for the GUI
@@ -70,7 +73,7 @@ func (d *Daemon) Run() error {
 		defer d.wg.Done()
 		log.Info().
 			Str("component", "daemon").
-			Msg("Android RNDIS device connected!")
+			Msg("Android RNDIS device connected")
 
 		session := rndis.NewSession(dev)
 		phoneMAC, err := session.Handshake()
@@ -102,7 +105,7 @@ func (d *Daemon) Run() error {
 		defer d.clearActiveRelay()
 
 		relay.OnDHCP = func(gateway, client string) {
-			log.Info().Str("component", "daemon").Str("gateway", gateway).Str("client", client).Msg("🔥 DHCPOFFER Intercepted! Auto-configuring network...")
+			log.Info().Str("component", "daemon").Str("gateway", gateway).Str("client", client).Msg("DHCPOFFER intercepted, auto-configuring network")
 
 			mtuStr := fmt.Sprintf("%d", d.cfg.TUN.MTU)
 			if d.cfg.TUN.MTU <= 0 {
@@ -112,7 +115,7 @@ func (d *Daemon) Run() error {
 			if err := iface.Configure(client, gateway, mtuStr); err != nil {
 				log.Warn().Str("component", "daemon").Err(err).Msg("Failed to auto-configure interface IP")
 			} else {
-				log.Info().Str("component", "daemon").Str("mtu", mtuStr).Msg("✨ Network auto-configured! Ping should now work natively!")
+				log.Info().Str("component", "daemon").Str("mtu", mtuStr).Msg("Network auto-configured, ping should now work")
 
 				// Inject default route if configured
 				if d.cfg.Route.SetDefaultRoute {
@@ -145,7 +148,7 @@ func (d *Daemon) Run() error {
 				log.Info().Str("component", "daemon").Msg("Relay session closed")
 			}
 		case <-watcher.Context().Done():
-			log.Info().Str("component", "daemon").Msg("Daemon shutting down — stopping active relay...")
+			log.Info().Str("component", "daemon").Msg("Daemon shutting down, stopping active relay")
 			relay.Stop()
 			<-errChan // Wait for cleanup to finish
 		}
@@ -253,7 +256,7 @@ func (d *Daemon) StopDaemon() error {
 	return cmd.Run()
 }
 
-func (d *Daemon) setupLogging() {
+func (d *Daemon) setupLogging() func() {
 	// Level
 	level, err := zerolog.ParseLevel(d.cfg.Logging.Level)
 	if err != nil {
@@ -261,8 +264,30 @@ func (d *Daemon) setupLogging() {
 	}
 	zerolog.SetGlobalLevel(level)
 
+	var out io.Writer = os.Stderr
+	var closer io.Closer
+
+	if d.cfg.Logging.File != "" {
+		maxBytes := int64(d.cfg.Logging.MaxSizeMB) * 1024 * 1024
+		writer, err := logging.NewRotatingWriter(d.cfg.Logging.File, maxBytes, d.cfg.Logging.MaxBackups)
+		if err != nil {
+			log.Warn().Err(err).Msg("Failed to open log file, falling back to stderr")
+		} else {
+			out = writer
+			closer = writer
+		}
+	}
+
 	// Format
 	if d.cfg.Logging.Format == "text" {
-		log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339})
+		log.Logger = log.Output(zerolog.ConsoleWriter{Out: out, TimeFormat: time.RFC3339, NoColor: true})
+	} else {
+		log.Logger = log.Output(out)
+	}
+
+	return func() {
+		if closer != nil {
+			_ = closer.Close()
+		}
 	}
 }
