@@ -24,16 +24,28 @@ type RelayStats struct {
 }
 
 type DaemonStatus struct {
-	Running bool        `json:"running"`
-	Active  bool        `json:"active"`
-	Relay   *RelayStats `json:"relay,omitempty"`
-	Uptime  string      `json:"uptime,omitempty"`
+	Running bool          `json:"running"`
+	Active  bool          `json:"active"`
+	Relay   *RelayStats   `json:"relay,omitempty"`
+	Uptime  string        `json:"uptime,omitempty"`
+	Hotspot HotspotStatus `json:"hotspot"`
+}
+
+type HotspotStatus struct {
+	Enabled     bool   `json:"enabled"`
+	Mode        string `json:"mode,omitempty"`
+	Upstream    string `json:"upstream,omitempty"`
+	ShareDevice string `json:"shareDevice,omitempty"`
+	Network     string `json:"network,omitempty"`
 }
 
 type StatusProvider interface {
 	Status() DaemonStatus
 	StartDaemon() error
 	StopDaemon() error
+	StartHotspot() error
+	StopHotspot() error
+	HotspotStatus() HotspotStatus
 }
 
 type Server struct {
@@ -54,11 +66,13 @@ func New(host string, port int, provider StatusProvider) *Server {
 	mux.HandleFunc("/api/status", s.handleStatus)
 	mux.HandleFunc("/api/daemon/start", s.handleStart)
 	mux.HandleFunc("/api/daemon/stop", s.handleStop)
+	mux.HandleFunc("/api/hotspot/start", s.handleHotspotStart)
+	mux.HandleFunc("/api/hotspot/stop", s.handleHotspotStop)
 	s.server = &http.Server{
 		Handler:           corsMiddleware(host, mux),
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
-		WriteTimeout:      10 * time.Second,
+		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 	}
@@ -175,6 +189,30 @@ func (s *Server) handleStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"status": "stopped"})
+}
+
+func (s *Server) handleHotspotStart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.status.StartHotspot(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.status.HotspotStatus())
+}
+
+func (s *Server) handleHotspotStop(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if err := s.status.StopHotspot(); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+		return
+	}
+	writeJSON(w, http.StatusOK, s.status.HotspotStatus())
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

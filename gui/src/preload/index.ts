@@ -6,6 +6,7 @@ const api = {
   getStatus: (): Promise<DaemonStatus> => ipcRenderer.invoke(IPC.GET_STATUS),
   startDaemon: (): Promise<void> => ipcRenderer.invoke(IPC.START_DAEMON),
   stopDaemon: (): Promise<void> => ipcRenderer.invoke(IPC.STOP_DAEMON),
+  setHotspot: (enabled: boolean): Promise<{ ok: boolean; error?: string }> => ipcRenderer.invoke(IPC.SET_HOTSPOT, enabled),
   hideWindow: (): Promise<void> => ipcRenderer.invoke(IPC.HIDE_WINDOW),
   uninstall: (): Promise<void> => ipcRenderer.invoke(IPC.UNINSTALL),
   onPollStatus: (cb: (status: DaemonStatus) => void) => {

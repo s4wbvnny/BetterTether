@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react'
 import { PowerButton } from './components/PowerButton'
 import { TrafficStats } from './components/TrafficStats'
+import { HotspotToggle } from './components/HotspotToggle'
 import { LogViewer } from './components/LogViewer'
 import { SettingsPanel } from './components/SettingsPanel'
 import type { DaemonStatus } from '../../shared/types'
 
 export function App() {
-  const [status, setStatus] = useState<DaemonStatus>({ running: false, active: false, relay: null, uptime: '' })
+  const [status, setStatus] = useState<DaemonStatus>({ running: false, active: false, relay: null, uptime: '', hotspot: { enabled: false } })
   const [showLogs, setShowLogs] = useState(false)
   const [showSettings, setShowSettings] = useState(false)
 
@@ -66,6 +67,8 @@ export function App() {
             </span>
           </div>
         )}
+
+        <HotspotToggle connected={connected} status={status.hotspot} />
 
       </div>
 

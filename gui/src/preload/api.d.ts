@@ -6,6 +6,7 @@ declare global {
       getStatus: () => Promise<DaemonStatus>
       startDaemon: () => Promise<void>
       stopDaemon: () => Promise<void>
+      setHotspot: (enabled: boolean) => Promise<{ ok: boolean; error?: string }>
       hideWindow: () => Promise<void>
       uninstall: () => Promise<void>
       onPollStatus: (cb: (status: DaemonStatus) => void) => () => void

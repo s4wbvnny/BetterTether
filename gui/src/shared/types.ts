@@ -16,11 +16,20 @@ export interface RelayStats {
   recvRate: number
 }
 
+export interface HotspotStatus {
+  enabled: boolean
+  mode?: string
+  upstream?: string
+  shareDevice?: string
+  network?: string
+}
+
 export interface DaemonStatus {
   running: boolean
   active: boolean
   relay: RelayStats | null
   uptime: string
+  hotspot: HotspotStatus
 }
 
 export interface AppSettings {

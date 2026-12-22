@@ -52,7 +52,7 @@ BetterTether is built on a strict **"local-only"** and **"least-privilege"** sec
 ### Zero Telemetry & Data Sovereignty
 - **No Data Inspection**: BetterTether simply routes encrypted and unencrypted packets between the macOS kernel (`utun`) and the Android USB interface (`libusb`). It **does not** read, inspect, or modify the contents of your web traffic.
 - **No Analytics**: There is absolutely zero telemetry, tracking, or "call-home" functionality.
-- **Local Logs Only**: Operational logs reside strictly on your local machine at `/var/log/bettertether.log`.
+- **Local Logs Only**: Operational logs reside strictly on your local machine at `/var/log/bettertether.log`. Logs rotate at 10 MB and keep 5 backups by default (configurable under `[logging]`).
 
 ### Why `sudo` (Root) is Required
 1. **Virtual Interface Creation**: Creating the `utun` interface requires kernel routing permissions.
@@ -126,6 +126,7 @@ DMGs will be in `gui/dist/`. Use the `--arm64` flag for Apple Silicon only, or `
 2. **Connect** your Android phone to your Mac via USB-C.
 3. **Enable USB Tethering** on your phone (Settings > Tethering > USB Tethering).
 4. Click the **power button** in the app to start the daemon.
+5. Optional: turn on **Wi-Fi Hotspot** in the app to share the tethered connection with other devices. BetterTether uses macOS Internet Sharing and restores your previous sharing preferences when the hotspot is turned off or the phone disconnects.
 
 The app shows real-time traffic stats (uploaded/downloaded), connection status, and a live log viewer. Use the Settings panel to clear logs or fully uninstall the daemon. Quitting via Cmd+Q or the tray menu stops the daemon cleanly but keeps it installed for next time.
 

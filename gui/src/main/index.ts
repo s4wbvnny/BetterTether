@@ -381,12 +381,12 @@ async function fetchStatus(): Promise<DaemonStatus> {
     prevRecvBytes = 0
     cumulativeSentBytes = 0
     cumulativeRecvBytes = 0
-    return { running: false, active: false, relay: null, uptime: '' }
+    return { running: false, active: false, relay: null, uptime: '', hotspot: { enabled: false } }
   }
 
   try {
     const res = await fetch(`http://127.0.0.1:${DAEMON_PORT}/api/status`)
-    if (!res.ok) return { running: true, active: false, relay: null, uptime: '' }
+    if (!res.ok) return { running: true, active: false, relay: null, uptime: '', hotspot: { enabled: false } }
 
     const data = await res.json()
 
@@ -430,6 +430,7 @@ async function fetchStatus(): Promise<DaemonStatus> {
       active: data.active ?? false,
       relay,
       uptime: data.uptime ?? '',
+      hotspot: data.hotspot ?? { enabled: false },
     }
 
     // Fallback: if no API relay data but daemon is running, try log file for traffic stats
@@ -490,6 +491,7 @@ async function fetchStatus(): Promise<DaemonStatus> {
           connectedAt: '',
         },
         uptime: '',
+        hotspot: { enabled: false },
       }
     }
     if (cumulativeSentBytes > 0 || cumulativeRecvBytes > 0) {
@@ -507,9 +509,24 @@ async function fetchStatus(): Promise<DaemonStatus> {
           connectedAt: '',
         },
         uptime: '',
+        hotspot: { enabled: false },
       }
     }
-    return { running: true, active: false, relay: null, uptime: '' }
+    return { running: true, active: false, relay: null, uptime: '', hotspot: { enabled: false } }
+  }
+}
+
+async function setHotspot(enabled: boolean): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const res = await fetch(`http://127.0.0.1:${DAEMON_PORT}/api/hotspot/${enabled ? 'start' : 'stop'}`, { method: 'POST' })
+    let data: { error?: string } = {}
+    try {
+      data = await res.json()
+    } catch { /* non-JSON response */ }
+    if (!res.ok) return { ok: false, error: data.error ?? `HTTP ${res.status}` }
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) }
   }
 }
 
@@ -687,6 +704,7 @@ function createWindow() {
 ipcMain.handle(IPC.GET_STATUS, async () => fetchStatus())
 ipcMain.handle(IPC.START_DAEMON, async () => toggleDaemon(true, mainWindow))
 ipcMain.handle(IPC.STOP_DAEMON, async () => toggleDaemon(false, mainWindow))
+ipcMain.handle(IPC.SET_HOTSPOT, async (_e, enabled: boolean) => setHotspot(enabled))
 ipcMain.handle(IPC.GET_LOGS, async () => fetchLogs())
 ipcMain.handle(IPC.CLEAR_LOGS, async () => clearLogs())
 ipcMain.handle(IPC.HIDE_WINDOW, () => { mainWindow?.hide() })
