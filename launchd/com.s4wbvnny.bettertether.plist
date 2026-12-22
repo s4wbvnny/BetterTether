@@ -14,10 +14,12 @@
   </array>
   <key>UserName</key>
   <string>root</string>
+  <!-- The daemon writes and rotates /var/log/bettertether.log itself.
+       Keep launchd from holding a second fd to the rotated file. -->
   <key>StandardOutPath</key>
-  <string>/var/log/bettertether.log</string>
+  <string>/dev/null</string>
   <key>StandardErrorPath</key>
-  <string>/var/log/bettertether.log</string>
+  <string>/dev/null</string>
   <key>ThrottleInterval</key>
   <integer>5</integer>
 </dict>

@@ -14,6 +14,7 @@ type fakeProvider struct {
 	hotspotStatus   HotspotStatus
 	hotspotStartErr error
 	hotspotStopErr  error
+	logsCleared     int
 }
 
 func (f *fakeProvider) Status() DaemonStatus {
@@ -50,6 +51,11 @@ func (f *fakeProvider) StopHotspot() error {
 
 func (f *fakeProvider) HotspotStatus() HotspotStatus {
 	return f.hotspotStatus
+}
+
+func (f *fakeProvider) ClearLogs() error {
+	f.logsCleared++
+	return nil
 }
 
 func newTestHandler(provider StatusProvider) http.Handler {
@@ -144,6 +150,20 @@ func TestHotspotStartStop(t *testing.T) {
 	}
 	if p.hotspotStops != 1 {
 		t.Fatalf("hotspotStops = %d, want 1", p.hotspotStops)
+	}
+}
+
+func TestClearLogs(t *testing.T) {
+	p := &fakeProvider{}
+	h := newTestHandler(p)
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:9400/api/logs/clear", nil)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if p.logsCleared != 1 {
+		t.Fatalf("logsCleared = %d, want 1", p.logsCleared)
 	}
 }
 

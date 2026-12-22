@@ -94,9 +94,9 @@ class BetterTether < Formula
             <string>#{etc}/bettertether/bettertether.toml</string>
           </array>
           <key>StandardOutPath</key>
-          <string>/var/log/bettertether.log</string>
+          <string>/dev/null</string>
           <key>StandardErrorPath</key>
-          <string>/var/log/bettertether.log</string>
+          <string>/dev/null</string>
           <key>ThrottleInterval</key>
           <integer>5</integer>
         </dict>

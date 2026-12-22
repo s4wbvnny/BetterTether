@@ -30,6 +30,7 @@ export interface DaemonStatus {
   relay: RelayStats | null
   uptime: string
   hotspot: HotspotStatus
+  logPath?: string
 }
 
 export interface AppSettings {

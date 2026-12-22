@@ -68,7 +68,7 @@ export function App() {
           </div>
         )}
 
-        <HotspotToggle connected={connected} status={status.hotspot} />
+        <HotspotToggle connected={connected && Boolean(status.relay?.clientIP)} status={status.hotspot} />
 
       </div>
 

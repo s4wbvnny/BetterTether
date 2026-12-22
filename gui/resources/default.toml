@@ -73,7 +73,8 @@ level = "info"
 # Log format: text (human-readable) | json (machine-readable)
 format = "text"
 
-# Log file path. Set to "" to log to stderr instead.
+# Log file path. Set to "" to log to stderr instead (manual runs only;
+# launchd discards stderr).
 file = "/var/log/bettertether.log"
 
 # Rotate the log when it reaches this size in MB. Set to 0 to disable rotation.

@@ -110,17 +110,20 @@ func (i *utunInterface) SetDefaultRoute(gateway string) error {
 	if out, err := cmd1.CombinedOutput(); err != nil {
 		return fmt.Errorf("failed to add 0/1 route: %w (output: %s)", err, string(out))
 	}
+	i.mu.Lock()
+	i.routesAdded = true
+	i.mu.Unlock()
 
 	// 128.0.0.0/1
 	cmd2 := exec.Command("route", "add", "-net", "128.0.0.0/1", "-interface", i.name)
 	if out, err := cmd2.CombinedOutput(); err != nil {
 		_ = exec.Command("route", "delete", "-net", "0.0.0.0/1").Run()
+		i.mu.Lock()
+		i.routesAdded = false
+		i.mu.Unlock()
 		return fmt.Errorf("failed to add 128/1 route: %w (output: %s)", err, string(out))
 	}
 
-	i.mu.Lock()
-	i.routesAdded = true
-	i.mu.Unlock()
 	return nil
 }
 
@@ -142,6 +145,12 @@ func (i *utunInterface) SetDNS(gateway string, dnsServers []string) error {
 	if err != nil {
 		return err
 	}
+
+	// Mark cleanup as needed before scutil runs: a failure partway through can
+	// still leave some State:/Network keys applied.
+	i.mu.Lock()
+	i.dnsSet = true
+	i.mu.Unlock()
 
 	go func() {
 		defer stdin.Close()
@@ -200,9 +209,6 @@ func (i *utunInterface) SetDNS(gateway string, dnsServers []string) error {
 		return fmt.Errorf("scutil network setup failed: %w (output: %s)", err, string(out))
 	}
 
-	i.mu.Lock()
-	i.dnsSet = true
-	i.mu.Unlock()
 	return nil
 }
 

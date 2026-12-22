@@ -88,6 +88,29 @@ func assertFile(t *testing.T, path, want string) {
 	}
 }
 
+func TestRotatingWriterStillWritesWhenRotateFails(t *testing.T) {
+	path := t.TempDir() + "/bettertether.log"
+	if err := os.Mkdir(path+".1", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path+".1/pin", []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	w, err := NewRotatingWriter(path, 4, 1)
+	if err != nil {
+		t.Fatalf("NewRotatingWriter: %v", err)
+	}
+	defer w.Close()
+
+	if _, err := w.Write([]byte("aaaa")); err != nil {
+		t.Fatalf("Write: %v", err)
+	}
+	if _, err := w.Write([]byte("bbbb")); err != nil {
+		t.Fatalf("Write after failed rotation: %v", err)
+	}
+	assertFile(t, path, "aaaabbbb")
+}
+
 func TestRotatingWriterCreatesParentDirectory(t *testing.T) {
 	dir := t.TempDir() + "/nested/logs"
 	path := dir + "/bettertether.log"

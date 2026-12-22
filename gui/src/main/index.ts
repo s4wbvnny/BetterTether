@@ -10,6 +10,7 @@ import type { DaemonStatus, AppSettings, UpdateInfo, UpdateProgress } from '../s
 const execFileAsync = promisify(execFile)
 const LOG_PATH = '/var/log/bettertether.log'
 const LOG_LINES = 500
+let logPath = LOG_PATH
 
 let mainWindow: BrowserWindow | null = null
 let tray: Tray | null = null
@@ -389,6 +390,7 @@ async function fetchStatus(): Promise<DaemonStatus> {
     if (!res.ok) return { running: true, active: false, relay: null, uptime: '', hotspot: { enabled: false } }
 
     const data = await res.json()
+    if (typeof data.logPath === 'string') logPath = data.logPath
 
     const now = Date.now()
     const elapsed = (now - prevTimestamp) / 1000
@@ -431,6 +433,7 @@ async function fetchStatus(): Promise<DaemonStatus> {
       relay,
       uptime: data.uptime ?? '',
       hotspot: data.hotspot ?? { enabled: false },
+      logPath: typeof data.logPath === 'string' ? data.logPath : '',
     }
 
     // Fallback: if no API relay data but daemon is running, try log file for traffic stats
@@ -531,8 +534,9 @@ async function setHotspot(enabled: boolean): Promise<{ ok: boolean; error?: stri
 }
 
 async function parseLogTraffic(): Promise<{ sentBytes: number; recvBytes: number } | null> {
+  if (!logPath) return null
   try {
-    const { stdout } = await execFileAsync('tail', ['-n', '500', LOG_PATH])
+    const { stdout } = await execFileAsync('tail', ['-n', '500', logPath])
     const lines = stdout.split('\n').reverse()
     for (const line of lines) {
       if (!line.includes('Traffic Monitor')) continue
@@ -551,8 +555,9 @@ async function parseLogTraffic(): Promise<{ sentBytes: number; recvBytes: number
 }
 
 async function fetchLogs(): Promise<string> {
+  if (!logPath) return ''
   try {
-    const { stdout } = await execFileAsync('tail', ['-n', String(LOG_LINES), LOG_PATH])
+    const { stdout } = await execFileAsync('tail', ['-n', String(LOG_LINES), logPath])
     return stdout
   } catch {
     return ''
@@ -561,14 +566,19 @@ async function fetchLogs(): Promise<string> {
 
 async function clearLogs(): Promise<void> {
   try {
+    const res = await fetch(`http://127.0.0.1:${DAEMON_PORT}/api/logs/clear`, { method: 'POST' })
+    if (res.ok) return
+  } catch { /* daemon API unavailable; fall back to local truncate */ }
+  if (!logPath) return
+  try {
     let lastLine = ''
     try {
-      const { stdout } = await execFileAsync('tail', ['-n', '1', LOG_PATH])
+      const { stdout } = await execFileAsync('tail', ['-n', '1', logPath])
       lastLine = stdout.trimEnd()
     } catch { /* no file yet */ }
-    await truncate(LOG_PATH, 0)
+    await truncate(logPath, 0)
     if (lastLine) {
-      writeFileSync(LOG_PATH, lastLine + '\n')
+      writeFileSync(logPath, lastLine + '\n')
     }
   } catch {
     // ignore

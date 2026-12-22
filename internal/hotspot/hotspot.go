@@ -140,6 +140,8 @@ func (m *Manager) CleanupStale() error {
 	}
 	if _, err := os.Stat(m.backupPath); err == nil {
 		m.stopSharingProcess()
+		m.removePF()
+		_ = os.Remove(m.statePath)
 		return m.restorePrefsLocked()
 	}
 	return nil
@@ -184,9 +186,16 @@ func (m *Manager) Start(upstream string) error {
 	if err := m.backupPrefsLocked(); err != nil {
 		return err
 	}
-	state := &persistedState{Status: Status{Enabled: true, Upstream: upstream, ShareDevice: shareDevice}}
+	// Capture forwarding before any Internet Sharing command runs, since
+	// InternetSharing itself may toggle it while starting.
+	state := &persistedState{
+		Status:               Status{Enabled: true, Upstream: upstream, ShareDevice: shareDevice},
+		ForwardingWasEnabled: m.forwardingEnabled(),
+		ForwardingChanged:    true,
+	}
 	statePath := m.statePath
 	if err := os.MkdirAll(filepath.Dir(statePath), 0o755); err != nil {
+		_ = m.restorePrefsLocked()
 		return fmt.Errorf("hotspot: create state directory: %w", err)
 	}
 	if err := m.writeStateLocked(state); err != nil {
@@ -199,7 +208,10 @@ func (m *Manager) Start(upstream string) error {
 	if network, err := m.attemptStartLocked(upstream, shareDevice); err == nil {
 		state.Mode = "direct"
 		state.Network = network
-		_ = m.writeStateLocked(state)
+		if err := m.writeStateLocked(state); err != nil {
+			_ = m.cleanupFailedStartLocked()
+			return err
+		}
 		return nil
 	}
 
@@ -207,12 +219,16 @@ func (m *Manager) Start(upstream string) error {
 	// pf NAT and IP forwarding so clients reach the tunnel.
 	m.stopSharingProcess()
 	bridgeExisted := m.interfaceExists("bridge0")
+	state.Mode = "bridge"
+	state.CreatedBridge = !bridgeExisted
+	if err := m.writeStateLocked(state); err != nil {
+		_ = m.cleanupFailedStartLocked()
+		return err
+	}
 	if err := m.ensureBridgeLocked("bridge0"); err != nil {
 		_ = m.cleanupFailedStartLocked()
 		return err
 	}
-	state.Mode = "bridge"
-	state.CreatedBridge = !bridgeExisted
 	if err := m.writePrefsLocked("bridge0", shareDevice); err != nil {
 		_ = m.cleanupFailedStartLocked()
 		return err
@@ -223,10 +239,11 @@ func (m *Manager) Start(upstream string) error {
 		return fmt.Errorf("hotspot: macOS Internet Sharing rejected both %s and bridge0: %w", upstream, err)
 	}
 
-	wasForwarding := m.forwardingEnabled()
 	state.Network = network
-	state.ForwardingWasEnabled = wasForwarding
-	state.ForwardingChanged = true
+	if err := m.writeStateLocked(state); err != nil {
+		_ = m.cleanupFailedStartLocked()
+		return err
+	}
 	if err := m.setupFallbackNATLocked(upstream, network); err != nil {
 		_ = m.cleanupFailedStartLocked()
 		return err
@@ -298,12 +315,12 @@ func (m *Manager) stopLocked() error {
 		if state.PFEnabled {
 			_, _ = m.runCmd(pfctlPath, "-X")
 		}
-		if state.ForwardingChanged && !state.ForwardingWasEnabled {
-			_, _ = m.runCmd(sysctlPath, "-w", "net.inet.ip.forwarding=0")
-		}
 		if state.CreatedBridge {
 			_, _ = m.runCmd(ifconfigPath, "bridge0", "destroy")
 		}
+	}
+	if state.ForwardingChanged && !state.ForwardingWasEnabled {
+		_, _ = m.runCmd(sysctlPath, "-w", "net.inet.ip.forwarding=0")
 	}
 
 	_ = os.Remove(m.statePath)
@@ -317,16 +334,18 @@ func (m *Manager) stopLocked() error {
 
 func (m *Manager) cleanupFailedStartLocked() error {
 	m.stopSharingProcess()
-	if m.state != nil && m.state.Mode == "bridge" {
-		m.removePF()
-		if m.state.PFEnabled {
-			_, _ = m.runCmd(pfctlPath, "-X")
+	if m.state != nil {
+		if m.state.Mode == "bridge" {
+			m.removePF()
+			if m.state.PFEnabled {
+				_, _ = m.runCmd(pfctlPath, "-X")
+			}
+			if m.state.CreatedBridge {
+				_, _ = m.runCmd(ifconfigPath, "bridge0", "destroy")
+			}
 		}
 		if m.state.ForwardingChanged && !m.state.ForwardingWasEnabled {
 			_, _ = m.runCmd(sysctlPath, "-w", "net.inet.ip.forwarding=0")
-		}
-		if m.state.CreatedBridge {
-			_, _ = m.runCmd(ifconfigPath, "bridge0", "destroy")
 		}
 	}
 	_ = os.Remove(m.statePath)
@@ -479,11 +498,29 @@ func (m *Manager) writeStateLocked(state *persistedState) error {
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(m.statePath), 0o755); err != nil {
+	dir := filepath.Dir(m.statePath)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("hotspot: create state directory: %w", err)
 	}
-	if err := os.WriteFile(m.statePath, data, 0o600); err != nil {
+	tmp, err := os.CreateTemp(dir, ".hotspot-state-*")
+	if err != nil {
+		return fmt.Errorf("hotspot: create temporary state file: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("hotspot: chmod temporary state file: %w", err)
+	}
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
 		return fmt.Errorf("hotspot: write state: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("hotspot: close state file: %w", err)
+	}
+	if err := os.Rename(tmpName, m.statePath); err != nil {
+		return fmt.Errorf("hotspot: replace state file: %w", err)
 	}
 	return nil
 }

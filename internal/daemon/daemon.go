@@ -35,8 +35,10 @@ type Daemon struct {
 	activeRelay *Relay
 	activeTUN   string
 
-	hotspot   *hotspot.Manager
-	plistPath string
+	hotspotOpMu sync.Mutex
+	hotspot     *hotspot.Manager
+	logWriter   *logging.RotatingWriter
+	plistPath   string
 }
 
 // New creates a new Daemon with the loaded configuration.
@@ -59,7 +61,7 @@ func (d *Daemon) Run() error {
 		log.Warn().Err(err).Msg("Failed to clean up stale hotspot configuration")
 	}
 	defer func() {
-		if err := d.hotspot.Stop(); err != nil {
+		if err := d.StopHotspot(); err != nil {
 			log.Warn().Err(err).Msg("Failed to stop hotspot on shutdown")
 		}
 	}()
@@ -108,12 +110,13 @@ func (d *Daemon) Run() error {
 			iface.Close()
 		}()
 		defer iface.Close()
-		d.setActiveTUN(iface.Name())
-		defer d.clearActiveTUN()
 		defer func() {
+			d.hotspotOpMu.Lock()
+			defer d.hotspotOpMu.Unlock()
 			if err := d.hotspot.Stop(); err != nil {
 				log.Warn().Err(err).Msg("Failed to stop hotspot after session ended")
 			}
+			d.clearActiveTUN()
 		}()
 
 		relay, err := NewRelay(watcher.Context(), dev, iface, phoneMAC)
@@ -141,6 +144,9 @@ func (d *Daemon) Run() error {
 			if err := iface.Configure(client, gateway, mtuStr); err != nil {
 				log.Warn().Str("component", "daemon").Err(err).Msg("Failed to auto-configure interface IP")
 			} else {
+				d.hotspotOpMu.Lock()
+				d.setActiveTUN(iface.Name())
+				d.hotspotOpMu.Unlock()
 				log.Info().Str("component", "daemon").Str("mtu", mtuStr).Msg("Network auto-configured, ping should now work")
 
 				// Inject default route if configured
@@ -241,6 +247,9 @@ func (d *Daemon) getActiveTUN() string {
 
 // StartHotspot shares the active tunnel with other devices over Wi-Fi.
 func (d *Daemon) StartHotspot() error {
+	d.hotspotOpMu.Lock()
+	defer d.hotspotOpMu.Unlock()
+
 	upstream := d.getActiveTUN()
 	if upstream == "" {
 		return errors.New("hotspot: connect a phone first")
@@ -250,7 +259,23 @@ func (d *Daemon) StartHotspot() error {
 
 // StopHotspot stops sharing and restores the previous Internet Sharing prefs.
 func (d *Daemon) StopHotspot() error {
+	d.hotspotOpMu.Lock()
+	defer d.hotspotOpMu.Unlock()
 	return d.hotspot.Stop()
+}
+
+// ClearLogs truncates the active log and removes rotated backups.
+func (d *Daemon) ClearLogs() error {
+	if d.logWriter != nil {
+		return d.logWriter.Clear()
+	}
+	if d.cfg.Logging.File == "" {
+		return nil
+	}
+	if err := os.Truncate(d.cfg.Logging.File, 0); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	return nil
 }
 
 // HotspotStatus implements api.StatusProvider.
@@ -307,6 +332,7 @@ func (d *Daemon) Status() api.DaemonStatus {
 		Relay:   relay,
 		Uptime:  time.Since(d.startTime).Round(time.Second).String(),
 		Hotspot: d.HotspotStatus(),
+		LogPath: d.cfg.Logging.File,
 	}
 }
 
@@ -349,6 +375,7 @@ func (d *Daemon) setupLogging() func() {
 		} else {
 			out = writer
 			closer = writer
+			d.logWriter = writer
 		}
 	}
 
