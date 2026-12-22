@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 
@@ -53,7 +55,7 @@ func New(host string, port int, provider StatusProvider) *Server {
 	mux.HandleFunc("/api/daemon/start", s.handleStart)
 	mux.HandleFunc("/api/daemon/stop", s.handleStop)
 	s.server = &http.Server{
-		Handler:           corsMiddleware(mux),
+		Handler:           corsMiddleware(host, mux),
 		ReadTimeout:       10 * time.Second,
 		ReadHeaderTimeout: 5 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -63,11 +65,49 @@ func New(host string, port int, provider StatusProvider) *Server {
 	return s
 }
 
-func corsMiddleware(next http.Handler) http.Handler {
+func hostAllowed(hostname, bindHost string) bool {
+	h := strings.Trim(hostname, "[]")
+	if h == "localhost" || h == "127.0.0.1" || h == "::1" {
+		return true
+	}
+	bindHost = strings.Trim(bindHost, "[]")
+	return bindHost != "" && h == bindHost
+}
+
+func requestHost(hostport string) string {
+	if host, _, err := net.SplitHostPort(hostport); err == nil {
+		return host
+	}
+	return hostport
+}
+
+func originAllowed(origin, bindHost string) bool {
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") {
+		return false
+	}
+	return hostAllowed(u.Hostname(), bindHost)
+}
+
+// corsMiddleware blocks browser origins other than localhost and rejects
+// requests whose Host header is not local. This prevents any web page from
+// triggering privileged daemon start/stop endpoints on 127.0.0.1.
+func corsMiddleware(bindHost string, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Access-Control-Allow-Origin", "*")
-		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-		w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		origin := r.Header.Get("Origin")
+		if !hostAllowed(requestHost(r.Host), bindHost) || !originAllowed(origin, bindHost) {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		if origin != "" {
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set("Vary", "Origin")
+			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type")
+		}
 		if r.Method == http.MethodOptions {
 			w.WriteHeader(http.StatusOK)
 			return

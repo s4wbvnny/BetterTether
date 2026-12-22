@@ -25,8 +25,9 @@ type Relay struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	usbIn  *gousb.InEndpoint
-	usbOut *gousb.OutEndpoint
+	usbIn      *gousb.InEndpoint
+	usbOut     *gousb.OutEndpoint
+	usbWriteMu sync.Mutex
 
 	phoneMAC []byte
 	OnDHCP   func(gateway, client string)
@@ -59,6 +60,16 @@ func NewRelay(ctx context.Context, dev *usb.Device, tun tun.Interface, phoneMAC 
 		phoneMAC:    phoneMAC,
 		connectedAt: time.Now(),
 	}, nil
+}
+
+// writeUSBPacket serializes writes to the bulk OUT endpoint. Multiple relay
+// goroutines send packets (traffic, DHCP, keepalive, ARP), and interleaving
+// their USB transfers would corrupt the RNDIS frames.
+func (r *Relay) writeUSBPacket(pkt []byte) error {
+	r.usbWriteMu.Lock()
+	defer r.usbWriteMu.Unlock()
+	_, err := r.usbOut.Write(pkt)
+	return err
 }
 
 // Start spawns the relay goroutines and blocks until context is cancelled or an error occurs.
@@ -121,8 +132,7 @@ func (r *Relay) Start() error {
 
 				// Wrap in RNDIS and send
 				pkt := rndis.EncapsulatePacket(eth)
-				_, err = r.usbOut.Write(pkt)
-				if err != nil {
+				if err := r.writeUSBPacket(pkt); err != nil {
 					errChan <- fmt.Errorf("relay: usb write error: %w", err)
 					return
 				}
@@ -151,16 +161,15 @@ func (r *Relay) Start() error {
 					usbErrors++
 					if errors.Is(err, gousb.ErrorNoDevice) {
 						noDeviceErrors++
-						// "No device" means the cable is out. Replugging cannot
-						// revive this session yet, so surface it once instead of
-						// retrying forever without a trace.
-						if noDeviceErrors == 200 {
-							log.Warn().Str("component", "relay").
-								Msg("USB device no longer present, restart the daemon to reconnect")
+						if noDeviceErrors >= 20 {
+							errChan <- fmt.Errorf("relay: USB device disconnected: %w", err)
+							return
 						}
+					} else {
+						noDeviceErrors = 0
 					}
 					if usbErrors <= 3 || usbErrors%1200 == 0 {
-						log.Warn().Str("component", "relay").Err(err).Int("count", usbErrors).Msg("USB IN read error (retrying)")
+						log.Warn().Str("component", "relay").Err(err).Int("count", usbErrors).Msg("USB IN read error")
 					}
 					time.Sleep(50 * time.Millisecond)
 					continue
@@ -234,14 +243,14 @@ func (r *Relay) Start() error {
 		time.Sleep(500 * time.Millisecond)
 		dhcpPkt := r.buildDHCPDiscover()
 		log.Info().Str("component", "relay").Msg("Sending DHCP Discover...")
-		_, _ = r.usbOut.Write(rndis.EncapsulatePacket(dhcpPkt))
+		_ = r.writeUSBPacket(rndis.EncapsulatePacket(dhcpPkt))
 
 		for {
 			select {
 			case <-r.ctx.Done():
 				return
 			case <-ticker.C:
-				_, _ = r.usbOut.Write(dummyPkt)
+				_ = r.writeUSBPacket(dummyPkt)
 
 				// Log traffic stats at debug level; the API reports live stats to the GUI.
 				r.mu.Lock()
@@ -337,7 +346,7 @@ func (r *Relay) tryExtractDHCP(rawIP []byte) {
 			Str("server_ip", serverIP.String()).
 			Msg("DHCPOFFER received, sending DHCP Request")
 		reqPkt := r.buildDHCPRequest(yiaddr, serverIP)
-		_, _ = r.usbOut.Write(rndis.EncapsulatePacket(reqPkt))
+		_ = r.writeUSBPacket(rndis.EncapsulatePacket(reqPkt))
 
 	case 5: // DHCPACK
 		log.Info().Str("component", "relay").
@@ -432,7 +441,7 @@ func (r *Relay) handleARP(ethPkt []byte) {
 	copy(reply[38:42], ethPkt[28:32])
 
 	pkt := rndis.EncapsulatePacket(reply)
-	_, _ = r.usbOut.Write(pkt)
+	_ = r.writeUSBPacket(pkt)
 }
 
 // sendGratuitousARP announces our MAC/IP binding to the phone.
@@ -455,7 +464,7 @@ func (r *Relay) sendGratuitousARP(ip net.IP) {
 
 	log.Debug().Str("component", "relay").Str("ip", ip.String()).Msg("Sending gratuitous ARP")
 	pkt := rndis.EncapsulatePacket(garp)
-	_, _ = r.usbOut.Write(pkt)
+	_ = r.writeUSBPacket(pkt)
 }
 
 // buildARPRequest constructs a broadcast ARP request Ethernet frame.

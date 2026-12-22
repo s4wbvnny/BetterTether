@@ -307,7 +307,7 @@ async function installAndBootstrapDaemon(): Promise<void> {
 
   let cpConfig = ''
   if (existsSync(configRes)) {
-    cpConfig = `mkdir -p /etc/bettertether && cp -f '${configRes}' /etc/bettertether/bettertether.toml &&`
+    cpConfig = `mkdir -p /etc/bettertether && ([ -f /etc/bettertether/bettertether.toml ] || cp -f '${configRes}' /etc/bettertether/bettertether.toml) &&`
   }
 
   let cpUninstall = ''

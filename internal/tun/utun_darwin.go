@@ -21,9 +21,13 @@ const (
 
 // utunInterface implements Interface for Darwin using AF_SYSTEM.
 type utunInterface struct {
-	f       *os.File
-	name    string
-	address string // local IP assigned via Configure
+	f    *os.File
+	name string
+
+	mu          sync.Mutex
+	address     string // local IP assigned via Configure
+	routesAdded bool
+	dnsSet      bool
 
 	closeOnce sync.Once
 	closeErr  error
@@ -48,29 +52,36 @@ func (i *utunInterface) Close() error {
 }
 
 func (i *utunInterface) close() error {
-	// Cleanup routes we added
-	_ = exec.Command("route", "delete", "-net", "0.0.0.0/1").Run()
-	_ = exec.Command("route", "delete", "-net", "128.0.0.0/1").Run()
+	i.mu.Lock()
+	routesAdded := i.routesAdded
+	dnsSet := i.dnsSet
+	i.mu.Unlock()
 
-	// Cleanup network state we added
-	cmd := exec.Command("scutil")
-	stdin, _ := cmd.StdinPipe()
-	go func() {
-		defer stdin.Close()
-		fmt.Fprintln(stdin, "open")
-		// Reset global IPv4 so macOS recomputes from remaining services
-		fmt.Fprintln(stdin, "d.init")
-		fmt.Fprintln(stdin, "set State:/Network/Global/IPv4")
-		// Reset global DNS
-		fmt.Fprintln(stdin, "d.init")
-		fmt.Fprintln(stdin, "set State:/Network/Global/DNS")
-		// Remove per-service entries
-		fmt.Fprintf(stdin, "remove State:/Network/Service/%s/DNS\n", droidTetherServiceID)
-		fmt.Fprintf(stdin, "remove State:/Network/Service/%s/IPv4\n", droidTetherServiceID)
-		fmt.Fprintf(stdin, "remove State:/Network/Service/%s/Interface\n", droidTetherServiceID)
-		fmt.Fprintln(stdin, "quit")
-	}()
-	_ = cmd.Run()
+	if routesAdded {
+		_ = exec.Command("route", "delete", "-net", "0.0.0.0/1").Run()
+		_ = exec.Command("route", "delete", "-net", "128.0.0.0/1").Run()
+	}
+
+	if dnsSet {
+		cmd := exec.Command("scutil")
+		stdin, _ := cmd.StdinPipe()
+		go func() {
+			defer stdin.Close()
+			fmt.Fprintln(stdin, "open")
+			// Reset global IPv4 so macOS recomputes from remaining services
+			fmt.Fprintln(stdin, "d.init")
+			fmt.Fprintln(stdin, "set State:/Network/Global/IPv4")
+			// Reset global DNS
+			fmt.Fprintln(stdin, "d.init")
+			fmt.Fprintln(stdin, "set State:/Network/Global/DNS")
+			// Remove per-service entries
+			fmt.Fprintf(stdin, "remove State:/Network/Service/%s/DNS\n", droidTetherServiceID)
+			fmt.Fprintf(stdin, "remove State:/Network/Service/%s/IPv4\n", droidTetherServiceID)
+			fmt.Fprintf(stdin, "remove State:/Network/Service/%s/Interface\n", droidTetherServiceID)
+			fmt.Fprintln(stdin, "quit")
+		}()
+		_ = cmd.Run()
+	}
 
 	return i.f.Close()
 }
@@ -80,12 +91,14 @@ func (i *utunInterface) Name() string {
 
 // Configure sets the IP addresses and MTU for the utun interface using the 'ifconfig' command.
 func (i *utunInterface) Configure(localIP, remoteIP, mtu string) error {
-	i.address = localIP
 	// Formula: ifconfig <name> <local> <remote> mtu <val> up
 	cmd := exec.Command("ifconfig", i.name, localIP, remoteIP, "mtu", mtu, "up")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("ifconfig failed: %w (output: %s)", err, string(out))
 	}
+	i.mu.Lock()
+	i.address = localIP
+	i.mu.Unlock()
 	return nil
 }
 
@@ -101,9 +114,13 @@ func (i *utunInterface) SetDefaultRoute(gateway string) error {
 	// 128.0.0.0/1
 	cmd2 := exec.Command("route", "add", "-net", "128.0.0.0/1", "-interface", i.name)
 	if out, err := cmd2.CombinedOutput(); err != nil {
+		_ = exec.Command("route", "delete", "-net", "0.0.0.0/1").Run()
 		return fmt.Errorf("failed to add 128/1 route: %w (output: %s)", err, string(out))
 	}
 
+	i.mu.Lock()
+	i.routesAdded = true
+	i.mu.Unlock()
 	return nil
 }
 
@@ -117,6 +134,9 @@ func (i *utunInterface) SetDNS(dnsServers []string) error {
 	}
 
 	gateway := dnsServers[len(dnsServers)-1]
+	i.mu.Lock()
+	address := i.address
+	i.mu.Unlock()
 
 	cmd := exec.Command("scutil")
 	stdin, err := cmd.StdinPipe()
@@ -141,8 +161,8 @@ func (i *utunInterface) SetDNS(dnsServers []string) error {
 
 		// ── Service-specific IPv4 ────────────────────────────────────────
 		fmt.Fprintln(stdin, "d.init")
-		if i.address != "" {
-			fmt.Fprintf(stdin, "d.add Addresses * %s\n", i.address)
+		if address != "" {
+			fmt.Fprintf(stdin, "d.add Addresses * %s\n", address)
 		}
 		fmt.Fprintf(stdin, "d.add InterfaceName %s\n", i.name)
 		fmt.Fprintf(stdin, "d.add Router %s\n", gateway)
@@ -181,6 +201,9 @@ func (i *utunInterface) SetDNS(dnsServers []string) error {
 		return fmt.Errorf("scutil network setup failed: %w (output: %s)", err, string(out))
 	}
 
+	i.mu.Lock()
+	i.dnsSet = true
+	i.mu.Unlock()
 	return nil
 }
 
