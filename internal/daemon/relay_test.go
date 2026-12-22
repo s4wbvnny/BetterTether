@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"net"
 	"testing"
 )
 
@@ -94,6 +95,51 @@ func TestGetRelayStatsFormatsPhoneMAC(t *testing.T) {
 	}
 	if want := "aa:bb:cc:dd:ee:ff"; got.PhoneMAC != want {
 		t.Errorf("PhoneMAC = %q, want %q", got.PhoneMAC, want)
+	}
+}
+
+func TestParseDHCPOptions(t *testing.T) {
+	options := []byte{
+		53, 1, 5,
+		54, 4, 192, 168, 42, 1,
+		3, 4, 192, 168, 42, 1,
+		6, 8, 8, 8, 8, 8, 1, 1, 1, 1,
+		51, 4, 0, 0, 14, 16,
+		255,
+	}
+
+	got := parseDHCPOptions(options, 0)
+	if got.msgType != 5 {
+		t.Errorf("msgType = %d, want 5", got.msgType)
+	}
+	if !got.serverID.Equal(net.IPv4(192, 168, 42, 1)) {
+		t.Errorf("serverID = %v, want 192.168.42.1", got.serverID)
+	}
+	if len(got.routers) != 1 || !got.routers[0].Equal(net.IPv4(192, 168, 42, 1)) {
+		t.Errorf("routers = %v, want [192.168.42.1]", got.routers)
+	}
+	wantDNS := []net.IP{net.IPv4(8, 8, 8, 8), net.IPv4(1, 1, 1, 1)}
+	if len(got.dns) != len(wantDNS) {
+		t.Fatalf("dns = %v, want %v", got.dns, wantDNS)
+	}
+	for i := range wantDNS {
+		if !got.dns[i].Equal(wantDNS[i]) {
+			t.Errorf("dns[%d] = %v, want %v", i, got.dns[i], wantDNS[i])
+		}
+	}
+	if got.leaseSeconds != 3600 {
+		t.Errorf("leaseSeconds = %d, want 3600", got.leaseSeconds)
+	}
+}
+
+func TestParseDHCPOptionsIgnoresTruncatedOption(t *testing.T) {
+	options := []byte{53, 1, 5, 54, 4, 192, 168}
+	got := parseDHCPOptions(options, 0)
+	if got.msgType != 5 {
+		t.Errorf("msgType = %d, want 5", got.msgType)
+	}
+	if got.serverID != nil {
+		t.Errorf("serverID = %v, want nil for truncated option", got.serverID)
 	}
 }
 

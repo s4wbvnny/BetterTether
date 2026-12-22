@@ -124,16 +124,15 @@ func (i *utunInterface) SetDefaultRoute(gateway string) error {
 	return nil
 }
 
-// SetDNS sets the system DNS to the phone gateway (or other provided servers)
-// using 'scutil' on macOS. It also registers a proper network service with
-// PrimaryService and PrimaryInterface so that macOS SCNetworkReachability
-// reports the system as online — fixing Safari, App Store, and system updates.
-func (i *utunInterface) SetDNS(dnsServers []string) error {
+// SetDNS sets the system DNS and default gateway using 'scutil' on macOS. It
+// also registers a proper network service with PrimaryService and
+// PrimaryInterface so that macOS SCNetworkReachability reports the system as
+// online, fixing Safari, App Store, and system updates.
+func (i *utunInterface) SetDNS(gateway string, dnsServers []string) error {
 	if len(dnsServers) == 0 {
 		return nil
 	}
 
-	gateway := dnsServers[len(dnsServers)-1]
 	i.mu.Lock()
 	address := i.address
 	i.mu.Unlock()

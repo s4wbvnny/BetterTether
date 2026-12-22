@@ -30,7 +30,14 @@ type Relay struct {
 	usbWriteMu sync.Mutex
 
 	phoneMAC []byte
-	OnDHCP   func(gateway, client string)
+	OnDHCP   func(gateway, client string, dns []string)
+
+	// DHCP negotiation settings and completion signal.
+	dhcpTimeout    time.Duration
+	dhcpRetries    int
+	dhcpRetryDelay time.Duration
+	dhcpReady      chan struct{}
+	dhcpReadyOnce  sync.Once
 
 	// Dynamic state set after DHCP
 	mu       sync.Mutex
@@ -51,15 +58,32 @@ func NewRelay(ctx context.Context, dev *usb.Device, tun tun.Interface, phoneMAC 
 
 	ctx, cancel := context.WithCancel(ctx)
 	return &Relay{
-		dev:         dev,
-		tun:         tun,
-		ctx:         ctx,
-		cancel:      cancel,
-		usbIn:       in,
-		usbOut:      out,
-		phoneMAC:    phoneMAC,
-		connectedAt: time.Now(),
+		dev:            dev,
+		tun:            tun,
+		ctx:            ctx,
+		cancel:         cancel,
+		usbIn:          in,
+		usbOut:         out,
+		phoneMAC:       phoneMAC,
+		connectedAt:    time.Now(),
+		dhcpTimeout:    5 * time.Second,
+		dhcpRetries:    3,
+		dhcpRetryDelay: time.Second,
+		dhcpReady:      make(chan struct{}),
 	}, nil
+}
+
+// SetDHCPConfig overrides the DHCP discovery timeout and retry policy.
+func (r *Relay) SetDHCPConfig(timeout time.Duration, retries int, retryDelay time.Duration) {
+	if timeout > 0 {
+		r.dhcpTimeout = timeout
+	}
+	if retries > 0 {
+		r.dhcpRetries = retries
+	}
+	if retryDelay > 0 {
+		r.dhcpRetryDelay = retryDelay
+	}
 }
 
 // writeUSBPacket serializes writes to the bulk OUT endpoint. Multiple relay
@@ -232,19 +256,53 @@ func (r *Relay) Start() error {
 
 	// DHCP + KeepAlive goroutine
 	go func() {
-		ticker := time.NewTicker(4 * time.Second)
-		defer ticker.Stop()
-
 		// Build a dummy ARP for keepalive (prevents Android from dropping idle connections)
 		dummyARP := r.buildARPRequest(net.IP{0, 0, 0, 0})
 		dummyPkt := rndis.EncapsulatePacket(dummyARP)
 
-		// Wait for RNDIS to settle, then initiate DHCP
+		// Wait for RNDIS to settle, then initiate DHCP with retries.
 		time.Sleep(500 * time.Millisecond)
-		dhcpPkt := r.buildDHCPDiscover()
-		log.Info().Str("component", "relay").Msg("Sending DHCP Discover...")
-		_ = r.writeUSBPacket(rndis.EncapsulatePacket(dhcpPkt))
+		acked := false
+		for attempt := 1; attempt <= r.dhcpRetries && !acked; attempt++ {
+			select {
+			case <-r.ctx.Done():
+				return
+			case <-r.dhcpReady:
+				acked = true
+				continue
+			default:
+			}
 
+			log.Info().Str("component", "relay").Int("attempt", attempt).Msg("Sending DHCP Discover...")
+			_ = r.writeUSBPacket(rndis.EncapsulatePacket(r.buildDHCPDiscover()))
+
+			timer := time.NewTimer(r.dhcpTimeout)
+			select {
+			case <-r.ctx.Done():
+				timer.Stop()
+				return
+			case <-r.dhcpReady:
+				timer.Stop()
+				acked = true
+			case <-timer.C:
+			}
+
+			if !acked && attempt < r.dhcpRetries {
+				retryTimer := time.NewTimer(r.dhcpRetryDelay)
+				select {
+				case <-r.ctx.Done():
+					retryTimer.Stop()
+					return
+				case <-retryTimer.C:
+				}
+			}
+		}
+		if !acked {
+			log.Warn().Str("component", "relay").Int("attempts", r.dhcpRetries).Msg("DHCP did not complete after retries")
+		}
+
+		ticker := time.NewTicker(4 * time.Second)
+		defer ticker.Stop()
 		for {
 			select {
 			case <-r.ctx.Done():
@@ -304,6 +362,72 @@ func (r *Relay) autoDetectMAC(srcMAC []byte) {
 	}
 }
 
+type dhcpOptions struct {
+	msgType      byte
+	serverID     net.IP
+	routers      []net.IP
+	dns          []net.IP
+	leaseSeconds uint32
+}
+
+func parseDHCPOptions(rawIP []byte, optStart int) dhcpOptions {
+	var opts dhcpOptions
+	for pos := optStart; pos+1 < len(rawIP); {
+		tag := rawIP[pos]
+		if tag == 255 { // end
+			break
+		}
+		if tag == 0 { // pad
+			pos++
+			continue
+		}
+		length := int(rawIP[pos+1])
+		start := pos + 2
+		end := start + length
+		if end > len(rawIP) {
+			break
+		}
+		value := rawIP[start:end]
+		switch tag {
+		case 53: // message type
+			if length >= 1 {
+				opts.msgType = value[0]
+			}
+		case 54: // server identifier
+			if length >= 4 {
+				opts.serverID = append(net.IP(nil), value[:4]...)
+			}
+		case 3: // router
+			opts.routers = parseIPList(value)
+		case 6: // DNS servers
+			opts.dns = parseIPList(value)
+		case 51: // lease time
+			if length >= 4 {
+				opts.leaseSeconds = binary.BigEndian.Uint32(value[:4])
+			}
+		}
+		pos = end
+	}
+	return opts
+}
+
+func parseIPList(value []byte) []net.IP {
+	var ips []net.IP
+	for len(value) >= net.IPv4len {
+		ips = append(ips, append(net.IP(nil), value[:net.IPv4len]...))
+		value = value[net.IPv4len:]
+	}
+	return ips
+}
+
+func ipStrings(ips []net.IP) []string {
+	out := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		out = append(out, ip.String())
+	}
+	return out
+}
+
 // tryExtractDHCP checks if a raw IP packet is a DHCP message and handles Offer/ACK.
 func (r *Relay) tryExtractDHCP(rawIP []byte) {
 	// Minimum: IP(20) + UDP(8) + BOOTP(236) + MagicCookie(4) + Option(3)
@@ -331,15 +455,20 @@ func (r *Relay) tryExtractDHCP(rawIP []byte) {
 		return
 	}
 
-	yiaddr := make(net.IP, 4)
-	copy(yiaddr, rawIP[bootpStart+16:bootpStart+20])
+	yiaddr := append(net.IP(nil), rawIP[bootpStart+16:bootpStart+20]...)
 
-	serverIP := make(net.IP, 4)
-	copy(serverIP, rawIP[12:16])
+	opts := parseDHCPOptions(rawIP, cookieOff+4)
 
-	msgType := r.parseDHCPOption53(rawIP, cookieOff+4)
+	serverIP := opts.serverID
+	if serverIP == nil {
+		serverIP = append(net.IP(nil), rawIP[12:16]...)
+	}
+	gateway := serverIP
+	if len(opts.routers) > 0 {
+		gateway = opts.routers[0]
+	}
 
-	switch msgType {
+	switch opts.msgType {
 	case 2: // DHCPOFFER
 		log.Info().Str("component", "relay").
 			Str("your_ip", yiaddr.String()).
@@ -351,17 +480,21 @@ func (r *Relay) tryExtractDHCP(rawIP []byte) {
 	case 5: // DHCPACK
 		log.Info().Str("component", "relay").
 			Str("your_ip", yiaddr.String()).
+			Str("gateway", gateway.String()).
 			Str("server_ip", serverIP.String()).
+			Uint32("lease_seconds", opts.leaseSeconds).
 			Msg("DHCPACK received, lease confirmed")
 
 		r.mu.Lock()
-		r.clientIP = make(net.IP, 4)
-		copy(r.clientIP, yiaddr)
+		r.clientIP = append(net.IP(nil), yiaddr...)
 		r.mu.Unlock()
 
 		if r.OnDHCP != nil {
-			r.OnDHCP(serverIP.String(), yiaddr.String())
+			r.OnDHCP(gateway.String(), yiaddr.String(), ipStrings(opts.dns))
 			r.OnDHCP = nil
+		}
+		if r.dhcpReady != nil {
+			r.dhcpReadyOnce.Do(func() { close(r.dhcpReady) })
 		}
 
 		r.sendGratuitousARP(yiaddr)
@@ -369,33 +502,6 @@ func (r *Relay) tryExtractDHCP(rawIP []byte) {
 	case 6: // DHCPNAK
 		log.Warn().Str("component", "relay").Msg("DHCPNAK received, server rejected our request")
 	}
-}
-
-// parseDHCPOption53 finds and returns the DHCP Message Type from the options block.
-func (r *Relay) parseDHCPOption53(rawIP []byte, optStart int) byte {
-	pos := optStart
-	for pos < len(rawIP)-1 {
-		tag := rawIP[pos]
-		if tag == 255 {
-			break
-		}
-		if tag == 0 {
-			pos++
-			continue
-		}
-		if pos+1 >= len(rawIP) {
-			break
-		}
-		length := int(rawIP[pos+1])
-		if pos+2+length > len(rawIP) {
-			break
-		}
-		if tag == 53 && length >= 1 {
-			return rawIP[pos+2]
-		}
-		pos += 2 + length
-	}
-	return 0
 }
 
 // handleARP responds to ARP requests for our dynamically-assigned IP.

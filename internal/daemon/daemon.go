@@ -101,10 +101,15 @@ func (d *Daemon) Run() error {
 			time.Sleep(2 * time.Second) // prevent busy loops on retry
 			return
 		}
+		relay.SetDHCPConfig(
+			time.Duration(d.cfg.DHCP.TimeoutMS)*time.Millisecond,
+			d.cfg.DHCP.RetryCount,
+			time.Duration(d.cfg.DHCP.RetryDelayMS)*time.Millisecond,
+		)
 		d.setActiveRelay(relay)
 		defer d.clearActiveRelay()
 
-		relay.OnDHCP = func(gateway, client string) {
+		relay.OnDHCP = func(gateway, client string, dns []string) {
 			log.Info().Str("component", "daemon").Str("gateway", gateway).Str("client", client).Msg("DHCPOFFER intercepted, auto-configuring network")
 
 			mtuStr := fmt.Sprintf("%d", d.cfg.TUN.MTU)
@@ -124,9 +129,12 @@ func (d *Daemon) Run() error {
 						log.Warn().Str("component", "daemon").Err(err).Msg("Failed to set default route")
 					}
 
-					// Set DNS to Google (Primary) and phone gateway (Secondary)
-					log.Info().Str("component", "daemon").Msg("Setting system DNS to 8.8.8.8 (Google)...")
-					if err := iface.SetDNS([]string{"8.8.8.8", gateway}); err != nil {
+					dnsServers := dns
+					if len(dnsServers) == 0 {
+						dnsServers = []string{"8.8.8.8", gateway}
+					}
+					log.Info().Str("component", "daemon").Str("servers", strings.Join(dnsServers, ",")).Msg("Setting system DNS")
+					if err := iface.SetDNS(gateway, dnsServers); err != nil {
 						log.Warn().Str("component", "daemon").Err(err).Msg("Failed to set DNS")
 					}
 				}
